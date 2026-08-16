@@ -76,7 +76,7 @@ function respond(res: ServerResponse, status: number, body: unknown): void {
  * relative paths are tried against every candidate base in order.
  * @returns null when the file does not exist under any base.
  */
-async function readFileAt(path: string, bases: readonly string[]): Promise<{ path: string; content: string } | null> {
+async function readFileAt(path: string, bases: readonly string[]): Promise<{ path: string; content: string; tried: string[] } | null> {
   const candidates: string[] = [];
   if (isAbsolute(path)) {
     candidates.push(path)
@@ -87,21 +87,23 @@ async function readFileAt(path: string, bases: readonly string[]): Promise<{ pat
     candidates.push(resolve(process.cwd(), path))
   }
   const seen = new Set<string>()
+  const tried: string[] = []
   for (const candidate of candidates) {
     if (seen.has(candidate)) continue
     seen.add(candidate)
+    tried.push(candidate)
     try {
       const info = await stat(candidate)
       if (!info.isFile()) continue
       if (info.size > MAX_PREVIEW_CHARS * 4) return null
       const content = await readFile(candidate, 'utf8')
       if (content.length > MAX_PREVIEW_CHARS) return null
-      return { path: candidate, content }
+      return { path: candidate, content, tried }
     } catch {
       /* try next candidate */
     }
   }
-  return null
+  return { path: '', content: '', tried }
 }
 
 /**
@@ -170,8 +172,10 @@ export function apply(ctx: HostCtx): void {
       } catch { /* ignore */ }
       const result: RpcResult = await (async () => {
         const hit = await readFileAt(path, bases)
-        if (hit === null) {
-          return { ok: false as const, error: { code: 'internal' as const, message: `文件不存在或不是常规文件：${path}`, details: {} } }
+        if (hit === null || hit.content === '') {
+          const tried = hit?.tried ?? []
+          const detail = tried.length > 0 ? `；尝试过：${tried.join('；')}` : ''
+          return { ok: false as const, error: { code: 'internal' as const, message: `文件不存在或不是常规文件：${path}` + detail, details: {} } }
         }
         if (hit.content.length > MAX_PREVIEW_CHARS) {
           return { ok: false as const, error: { code: 'internal' as const, message: '文件过大（超过 40 万字），拒绝预览', details: {} } }
