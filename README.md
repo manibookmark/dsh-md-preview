@@ -34,7 +34,7 @@
 
 4. 确认：部署的 `dsh.client` 扫描会拾取带 `"dsh": { "client": {...} }` 清单的包；本包已声明。
 
-> 依赖约束：需 DSH Web 运行时支持 `window.__ModuleLoader__` 插件协议与 `@deepseek-ai/dsh-client-*@0.1.0-rc.6` 系列包（与 DSH `0.1.0-rc.x` 同族）。
+> 依赖约束：需 DSH Web 运行时支持 `window.__ModuleLoader__` 插件协议与 `@deepseek-ai/dsh-client-*` 系列包（`0.0.1-rc.5` / `0.1.0-rc.5` / `0.1.0-rc.6` 均兼容，代码按 rc.5 运行时的链槽契约编写）。
 
 ## 开发
 

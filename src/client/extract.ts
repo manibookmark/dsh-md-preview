@@ -1,9 +1,11 @@
 /**
- * File-reference extraction and workspace-path helpers (client side).
+ * File-reference extraction and turn-text helpers (client side).
  *
- * Snapshot shapes are intentionally read defensively: the conversation and
- * workspace snapshots are plain data, so a full enumerable walk finds the
- * assistant message text regardless of where blocks live.
+ * rc.5 compatibility: the turn-tail chain owner carries `turn: TurnLocation`
+ * (with per-step business data stores) instead of session-snapshot hooks, so
+ * assistant text is read from the engine-published `assistant-step` data of
+ * the closed turn's steps — the same source rc.5's own turn-tail machinery
+ * uses. Shapes are read defensively on purpose.
  */
 
 /** Text files we offer chips for. */
@@ -13,37 +15,11 @@ export const CHIP_EXTS = [
 ]
 
 const FILE_RE = new RegExp(
-  `([^\\s` + '`' + `"“”（）()[\\],;：:，。、！？]*\\.(?:${CHIP_EXTS.join('|')}))(?![\\w])`,
+  `([^\s` + '`' + `"“”（）()[\\],;：:，。、！？]*\.(?:${CHIP_EXTS.join('|')}))(?![\\w])`,
   'gi',
 )
 
 const PATHISH = /[/\\]/u
-
-/** Recursively flatten a plain-data node into text (cycle-safe, depth-capped). */
-export function walk(node: unknown, depth: number, seen: Set<unknown>): string {
-  if (node == null || depth > 14) return ''
-  if (typeof node === 'string') return node
-  if (typeof node === 'number' || typeof node === 'boolean') return String(node)
-  if (Array.isArray(node)) {
-    if (seen.has(node)) return ''
-    seen.add(node)
-    let out = ''
-    for (const n of node) out += `\n${walk(n, depth + 1, seen)}`
-    return out
-  }
-  if (typeof node === 'object') {
-    if (seen.has(node)) return ''
-    seen.add(node)
-    let out = ''
-    for (const key of Object.keys(node as Record<string, unknown>)) {
-      const v = (node as Record<string, unknown>)[key]
-      if (typeof v === 'function') continue
-      if (v != null) out += `\n${walk(v, depth + 1, seen)}`
-    }
-    return out
-  }
-  return ''
-}
 
 /** Unique, path-shaped file references found in a text blob (max 24). */
 export function filesOf(text: string): string[] {
@@ -62,49 +38,32 @@ export function filesOf(text: string): string[] {
   return found
 }
 
-/** Normalise snapshot container shapes: array or {workspaces|items|list}. */
-export function pickArray(v: unknown): unknown[] {
-  if (Array.isArray(v)) return v
-  if (v != null && typeof v === 'object') {
-    const o = v as Record<string, unknown>
-    for (const key of ['workspaces', 'items', 'list']) {
-      if (Array.isArray(o[key])) return o[key]
+/** Structural rc.5 TurnLocation with per-step business-data stores. */
+interface TurnLike {
+  steps?: ReadonlyArray<{
+    data?: { get?(key: string): unknown }
+  }>
+}
+
+/**
+ * Concatenate the text blocks of the closed turn's assistant steps.
+ * Reads `assistant-step` from each step's location data store — the same
+ * key rc.5's turn-tail definition consumes — and returns '' when the turn
+ * shape is not understood (defensive: the chip row then declines).
+ */
+export function assistantTextOf(turn: unknown): string {
+  const t = turn as TurnLike | null | undefined
+  const parts: string[] = []
+  for (const step of t?.steps ?? []) {
+    const data = step.data?.get?.('assistant-step') as
+      | { blocks?: ReadonlyArray<{ kind?: string; text?: string }> }
+      | undefined
+    if (data === undefined) continue
+    for (const block of data.blocks ?? []) {
+      if (block.kind === 'text' && typeof block.text === 'string' && block.text !== '') {
+        parts.push(block.text)
+      }
     }
   }
-  return []
-}
-
-/** Workspace root for the current session, or ''. */
-export function workspaceRoot(session: unknown, wsState: unknown): string {
-  const s = session as Record<string, unknown> | null | undefined
-  const wsId = (s?.workspaceId ?? (s?.meta as Record<string, unknown> | undefined)?.workspaceId) as string | undefined
-  if (!wsId) return ''
-  const arr = pickArray(wsState)
-  const ws = arr.find((w) => {
-    const o = w as Record<string, unknown>
-    return o.id === wsId || o.workspaceId === wsId
-  }) as Record<string, unknown> | undefined
-  return typeof ws?.path === 'string' ? ws.path
-    : typeof ws?.cwd === 'string' ? ws.cwd
-    : typeof ws?.root === 'string' ? ws.root
-    : ''
-}
-
-/** Join a relative reference against the session workspace root. */
-export function toAbs(rel: string, session: unknown, wsState: unknown): string {
-  if (/^[A-Za-z]:[\\/]/u.test(rel) || rel.startsWith('/') || rel.startsWith('\\')) return rel
-  const root = workspaceRoot(session, wsState)
-  if (!root) return rel
-  return `${root.replace(/[\\/]+$/, '')}/${rel.replace(/\\/g, '/')}`
-}
-
-/** The message whose seq matches the turn tail's closing anchor. */
-export function messageAtSeq(session: unknown, seq: number | undefined): unknown {
-  const arr = pickArray((session as Record<string, unknown> | null | undefined)?.messages)
-  if (arr.length === 0) return null
-  const bySeq = arr.find((m) => {
-    const o = m as Record<string, unknown>
-    return o.seq === seq || o.index === seq
-  })
-  return bySeq ?? arr[arr.length - 1] ?? null
+  return parts.join('\n')
 }
