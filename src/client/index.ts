@@ -5,9 +5,11 @@
  *   the closed turn's assistant text from the engine-published step data
  *   (rc.5 owner shape: { turn, seq, openFile }) and offers clickable chips
  *   for the text-file references found in it.
- * - Clicking a chip reads the file through the Host RPC endpoint `mdp/read`
- *   and shows it in a floating panel (`shell.overlay`) with a rendered/raw
- *   toggle.
+ * - Clicking a chip opens the frame's RIGHT DETAILS COLUMN (embedded in the
+ *   page layout: the chat column shrinks) and shows the file in an
+ *   in-column panel with a rendered/raw toggle and a collapse button.
+ *   The column can be collapsed/expanded at any time; the frame's own
+ *   details drag pill reveals on hover while collapsed.
  *
  * Communication with the Host uses the DSH connection RPC transport over
  * the plugin's own route:
@@ -30,6 +32,13 @@ interface ConnectionHandle {
 }
 
 type RpcResult<T> = { ok: true; value: T } | { ok: false; error: { message?: string } }
+
+/** Structural stand-in for the frame layout service (details column). */
+interface LayoutHandle {
+  openDetails?(): void
+  closeDetails?(): void
+  setDetails?(px: number): void
+}
 
 /**
  * rc.5 turn-tail chain owner currency: { turn, seq, openFile }.
@@ -54,7 +63,7 @@ interface ClientCtx {
 }
 
 /** Required client services (declared in the `dsh.client` manifest too). */
-export const inject = ['slots', 'connection']
+export const inject = ['slots', 'connection', 'layout']
 
 /** Client plugin body. */
 export function apply(ctx: ClientCtx): void {
@@ -63,6 +72,7 @@ export function apply(ctx: ClientCtx): void {
     inject(key: string, cb: () => unknown): () => void
     register(opts: Record<string, unknown>, render: (props: unknown) => unknown): () => void
   } | undefined
+  const layout = ctx.get('layout') as LayoutHandle | undefined
   if (!connection || !slots) return
 
   // ---- shared preview store ----
@@ -79,6 +89,17 @@ export function apply(ctx: ClientCtx): void {
   const subscribe = (fn: () => void): (() => void) => {
     listeners.add(fn)
     return () => { listeners.delete(fn) }
+  }
+
+  /** Open the frame's right details column (embedded rail). */
+  function openRail(): void {
+    if (layout?.openDetails) layout.openDetails()
+    else if (layout?.setDetails) layout.setDetails(440)
+  }
+
+  /** Collapse the right details column. */
+  function closeRail(): void {
+    if (layout?.closeDetails) layout.closeDetails()
   }
 
   async function previewFile(path: string): Promise<void> {
@@ -129,48 +150,46 @@ export function apply(ctx: ClientCtx): void {
         key: p,
         className: 'mdp-chip',
         title: `点击预览：${p}`,
-        onClick: () => { void previewFile(p) },
+        onClick: () => { void previewFile(p); openRail() },
       }, p)),
     )
   }
 
-  // ---- floating preview panel ----
-  function PreviewPanel(): React.ReactElement | null {
+  // ---- embedded right-column preview rail (frame details column) ----
+  function PreviewRail(): React.ReactElement | null {
     const [, force] = React.useState(0)
     React.useEffect(() => subscribe(() => force((x) => x + 1)), [])
-    if (!store.open) return null
     let body: React.ReactNode
     if (store.loading) {
       body = React.createElement('div', { className: 'mdp-status' }, '读取中…')
     } else if (store.error) {
       body = React.createElement('div', { className: 'mdp-error' }, store.error)
+    } else if (!store.open || store.content === '') {
+      body = React.createElement('div', { className: 'mdp-empty' }, '点击消息下方的「预览」chips 查看文件')
     } else if (store.rendered) {
       body = React.createElement('div', { className: 'mdp-rendered' }, renderBlocks(store.content))
     } else {
       body = React.createElement('pre', { className: 'mdp-content' }, store.content)
     }
     return React.createElement(
-      'div', { className: 'mdp-overlay' },
+      'div', { className: 'mdp-rail' },
       React.createElement(
-        'div', { className: 'mdp-panel' },
+        'div', { className: 'mdp-head' },
+        React.createElement('span', { className: 'mdp-title', title: store.path || '预览' }, store.path || '预览'),
         React.createElement(
-          'div', { className: 'mdp-head' },
-          React.createElement('span', { className: 'mdp-title', title: store.path }, store.path),
-          React.createElement(
-            'span', { className: 'mdp-modes' },
-            React.createElement('button', {
-              className: store.rendered ? 'mdp-mode on' : 'mdp-mode',
-              onClick: () => { store.rendered = true; emit() },
-            }, '渲染'),
-            React.createElement('button', {
-              className: store.rendered ? 'mdp-mode' : 'mdp-mode on',
-              onClick: () => { store.rendered = false; emit() },
-            }, '原文'),
-          ),
-          React.createElement('button', { className: 'mdp-close', onClick: closePreview }, '✕'),
+          'span', { className: 'mdp-modes' },
+          React.createElement('button', {
+            className: store.rendered ? 'mdp-mode on' : 'mdp-mode',
+            onClick: () => { store.rendered = true; emit() },
+          }, '渲染'),
+          React.createElement('button', {
+            className: store.rendered ? 'mdp-mode' : 'mdp-mode on',
+            onClick: () => { store.rendered = false; emit() },
+          }, '原文'),
         ),
-        body,
+        React.createElement('button', { className: 'mdp-close', title: '折叠', onClick: closeRail }, '»'),
       ),
+      body,
     )
   }
 
@@ -179,9 +198,11 @@ export function apply(ctx: ClientCtx): void {
     { name: 'conversation.chat.turnTail', select: selectChips },
     (props) => React.createElement(ChipRow, props as TailOwner & { matched: ChipMatch }),
   ))
-  slots.inject('shell.overlay', () => slots.register(
-    { name: 'shell.overlay', id: 'md-preview' },
-    () => React.createElement(PreviewPanel),
+  // The frame's right details column: priority -1 shadows ui-conversation's
+  // tool-details panel (default priority 0) — lowest priority renders.
+  slots.inject('details', () => slots.register(
+    { name: 'details', priority: -1 },
+    () => React.createElement(PreviewRail),
   ))
 
   // Own stylesheet: a plugin-owned <style data-plugin> tag, removed on teardown.
