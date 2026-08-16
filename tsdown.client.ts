@@ -29,9 +29,10 @@ export default {
   outDir: 'lib',
   format: ['cjs'],
   platform: 'browser',
-  dts: false,
+  dts: true,
   sourcemap: true,
   clean: false,
+  outExtensions: () => ({ js: '.js', dts: '.d.ts' }),
   deps: {
     neverBundle: PLATFORM_MODULES,
   },
@@ -41,7 +42,6 @@ export default {
     'import.meta.env': JSON.stringify({ MODE: process.env.NODE_ENV ?? 'production' }),
   },
   outputOptions: {
-    entryFileNames: 'client.js',
     banner: `window.__ModuleLoader__.load({ id: ${JSON.stringify(ID)}, factory: (require) => {`,
     footer: 'return module.exports; } });',
     intro: 'var module = { exports: {} }; var exports = module.exports;',

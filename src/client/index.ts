@@ -100,7 +100,9 @@ export function apply(ctx: ClientCtx): void {
     loading: boolean
     error: string
     rendered: boolean
-  } = { open: false, path: '', content: '', loading: false, error: '', rendered: true }
+    /** Width of the details column in px; user-adjustable via the drag handle. */
+    width: number
+  } = { open: false, path: '', content: '', loading: false, error: '', rendered: true, width: 440 }
   const listeners = new Set<() => void>()
   const emit = (): void => { for (const fn of [...listeners]) fn() }
   const subscribe = (fn: () => void): (() => void) => {
@@ -108,10 +110,17 @@ export function apply(ctx: ClientCtx): void {
     return () => { listeners.delete(fn) }
   }
 
+  /** Apply a new column width (clamped) and push it to the layout service. */
+  function setWidth(px: number): void {
+    const next = Math.max(280, Math.min(900, Math.round(px)))
+    store.width = next
+    if (layout?.setDetails) layout.setDetails(next)
+  }
+
   /** Open the frame's right details column (embedded rail). */
   function openRail(): void {
     if (layout?.openDetails) layout.openDetails()
-    else if (layout?.setDetails) layout.setDetails(440)
+    if (layout?.setDetails) layout.setDetails(store.width)
   }
 
   /** Collapse the right details column. */
@@ -200,15 +209,16 @@ export function apply(ctx: ClientCtx): void {
       body = React.createElement('div', { className: 'mdp-status' }, '读取中…')
     } else if (store.error) {
       body = React.createElement('div', { className: 'mdp-error' }, store.error)
-    } else if (!store.open || store.content === '') {
+    } else if (!store.open) {
       body = React.createElement('div', { className: 'mdp-empty' }, '点击消息下方的「预览」chips 查看文件')
     } else if (store.rendered) {
       body = React.createElement('div', { className: 'mdp-rendered' }, renderBlocks(store.content))
     } else {
-      body = React.createElement('pre', { className: 'mdp-content' }, store.content)
+      body = React.createElement(RawEditor)
     }
     return React.createElement(
       'div', { className: 'mdp-rail' },
+      React.createElement('div', { className: 'mdp-resizer', title: '拖动调节预览宽度', onPointerDown: onResizeStart }),
       React.createElement(
         'div', { className: 'mdp-head' },
         React.createElement('span', { className: 'mdp-title', title: store.path || '预览' }, store.path || '预览'),
@@ -229,17 +239,89 @@ export function apply(ctx: ClientCtx): void {
     )
   }
 
+  /** Drag handle on the rail's left edge: adjusts the details-column width. */
+  function onResizeStart(e: React.PointerEvent): void {
+    e.preventDefault()
+    const startX = e.clientX
+    const startW = store.width
+    const onMove = (ev: PointerEvent): void => {
+      setWidth(startW + (startX - ev.clientX))
+    }
+    const onUp = (): void => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      document.body.style.userSelect = ''
+    }
+    document.body.style.userSelect = 'none'
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  /** Raw-mode editor: view as text, toggle to edit, then save back via /mdp/write. */
+  function RawEditor(): React.ReactElement {
+    const [draft, setDraft] = React.useState(store.content)
+    const [editing, setEditing] = React.useState(false)
+    React.useEffect(() => { setDraft(store.content); setEditing(false) }, [store.content])
+    const save = async (): Promise<void> => {
+      store.loading = true
+      emit()
+      try {
+        const res = await connection.rpc.call('/mdp', 'write', { path: store.path, content: draft })
+        if (res.ok) { store.content = draft; store.error = '' }
+        else store.error = res.error?.message ?? '保存失败'
+      } catch (err) {
+        store.error = err instanceof Error ? err.message : String(err)
+      }
+      store.loading = false
+      setEditing(false)
+      emit()
+    }
+    if (editing) {
+      return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(
+          'div', { className: 'mdp-raw-actions' },
+          React.createElement('button', { className: 'mdp-mode on', onClick: () => void save() }, '保存'),
+          React.createElement('button', {
+            className: 'mdp-mode',
+            onClick: () => { setDraft(store.content); setEditing(false) },
+          }, '取消'),
+        ),
+        React.createElement('textarea', {
+          className: 'mdp-edit',
+          value: draft,
+          onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setDraft(e.target.value),
+        }),
+      )
+    }
+    return React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(
+        'div', { className: 'mdp-raw-actions' },
+        React.createElement('button', { className: 'mdp-mode', onClick: () => setEditing(true) }, '编辑'),
+      ),
+      React.createElement('pre', { className: 'mdp-content' }, store.content),
+    )
+  }
+
   // ---- registrations ----
-  slots.inject('conversation.chat.turnTail', () => slots.register(
-    { name: 'conversation.chat.turnTail', select: selectChips },
-    (props) => React.createElement(ChipRow, props as TailOwner & { matched: ChipMatch }),
-  ))
-  // The frame's right details column: priority -1 shadows ui-conversation's
-  // tool-details panel (default priority 0) — lowest priority renders.
-  slots.inject('details', () => slots.register(
-    { name: 'details', priority: -1 },
-    () => React.createElement(PreviewRail),
-  ))
+  // Both slots are torn down via ctx.effect so a plugin unload / hot-reload
+  // does not leave stale chip or details-column registrations behind.
+  ctx.effect(() => {
+    const disposeTail = slots.inject('conversation.chat.turnTail', () => slots.register(
+      { name: 'conversation.chat.turnTail', select: selectChips },
+      (props) => React.createElement(ChipRow, props as TailOwner & { matched: ChipMatch }),
+    ))
+    // The frame's right details column: priority -1 shadows ui-conversation's
+    // tool-details panel (default priority 0) — lowest priority renders.
+    const disposeDetails = slots.inject('details', () => slots.register(
+      { name: 'details', priority: -1 },
+      () => React.createElement(PreviewRail),
+    ))
+    return () => { disposeTail(); disposeDetails() }
+  }, 'dsh-md-preview: slots')
 
   // Own stylesheet: a plugin-owned <style data-plugin> tag, removed on teardown.
   ctx.effect(() => {

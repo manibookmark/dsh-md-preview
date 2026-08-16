@@ -10,6 +10,20 @@ import * as React from 'react'
 
 type Node = React.ReactNode
 
+/**
+ * Reject link targets that could execute script. Only http(s) and mailto: are
+ * allowed; anything else (javascript:, data:, vbscript:, or a bare protocol)
+ * is treated as unsafe so the renderer falls back to plain text.
+ */
+function safeHref(url: string): string | null {
+  const u = url.trim()
+  if (u === '') return null
+  if (/^[a-z][a-z0-9+.-]*:/i.test(u)) {
+    return /^(https?:|mailto:)$/i.test(u.slice(0, u.indexOf(':') + 1)) ? u : null
+  }
+  return u // scheme-less (e.g. a relative path or anchor) is safe
+}
+
 /** Inline tokeniser over one line of text. */
 export function renderInline(text: string): Node[] {
   const out: Node[] = []
@@ -19,7 +33,16 @@ export function renderInline(text: string): Node[] {
     let m = rest.match(/^`([^`]+)`/)
     if (m) { out.push(React.createElement('code', { key: out.length }, m[1])); i += m[0].length; continue }
     m = rest.match(/^\[([^\]]+)\]\(([^)\s]+)\)/)
-    if (m) { out.push(React.createElement('a', { key: out.length, href: m[2], target: '_blank', rel: 'noreferrer' }, m[1])); i += m[0].length; continue }
+    if (m) {
+      const href = safeHref(m[2])
+      if (href) {
+        out.push(React.createElement('a', { key: out.length, href, target: '_blank', rel: 'noreferrer' }, m[1]))
+        i += m[0].length
+        continue
+      }
+      // Unsafe URL: emit the raw token as plain text instead of a link.
+      out.push(m[0]); i += m[0].length; continue
+    }
     m = rest.match(/^\*\*([^*]+)\*\*/)
     if (m) { out.push(React.createElement('strong', { key: out.length }, m[1])); i += m[0].length; continue }
     m = rest.match(/^\*([^*\n]+)\*/)

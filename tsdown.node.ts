@@ -8,7 +8,7 @@ export default {
   format: ['esm'],
   platform: 'node',
   target: 'es2024',
-  dts: false,
+  dts: true,
   clean: false,
   fixedExtension: false,
   deps: {

@@ -5,7 +5,10 @@ export const styles = `
 .mdp-chip{font-family:ui-monospace,Consolas,monospace;font-size:12px;padding:3px 10px;border:1px solid currentColor;border-radius:999px;background:transparent;cursor:pointer;opacity:.85;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mdp-chip:hover{opacity:1;text-decoration:underline}
 /* Embedded right details column (the frame owns the column track and border). */
-.mdp-rail{display:flex;flex-direction:column;min-width:0;height:100%;background:transparent;font-family:system-ui,sans-serif}
+.mdp-rail{position:relative;display:flex;flex-direction:column;min-width:0;height:100%;background:transparent;font-family:system-ui,sans-serif}
+/* Drag handle on the rail's left edge: grab to resize the details column. */
+.mdp-resizer{position:absolute;top:0;left:0;width:6px;height:100%;cursor:ew-resize;z-index:2;background:transparent}
+.mdp-resizer:hover{background:rgba(255,255,255,.18)}
 .mdp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);flex:0 0 auto}
 .mdp-title{font-family:ui-monospace,Consolas,monospace;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
 .mdp-modes{display:flex;gap:4px}
@@ -34,4 +37,6 @@ export const styles = `
 .mdp-rendered th,.mdp-rendered td{border:1px solid rgba(255,255,255,.2);padding:5px 10px;text-align:left}
 .mdp-rendered th{background:rgba(255,255,255,.08)}
 .mdp-error{flex:1;overflow:auto;padding:16px;font-size:13px;color:#ff8f8f}
+.mdp-raw-actions{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,.1);flex:0 0 auto}
+.mdp-edit{flex:1;width:100%;resize:none;margin:0;padding:12px 14px;box-sizing:border-box;font-family:ui-monospace,Consolas,"Microsoft YaHei",monospace;font-size:12.5px;line-height:1.7;color:inherit;background:rgba(0,0,0,.25);border:none;outline:none;white-space:pre-wrap;word-break:break-word}
 `
