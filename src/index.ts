@@ -77,15 +77,7 @@ function respond(res: ServerResponse, status: number, body: unknown): void {
  * @returns null when the file does not exist under any base.
  */
 async function readFileAt(path: string, bases: readonly string[]): Promise<{ path: string; content: string; tried: string[] } | null> {
-  const candidates: string[] = [];
-  if (isAbsolute(path)) {
-    candidates.push(path)
-  } else {
-    for (const base of bases) {
-      if (base) candidates.push(resolve(base, path))
-    }
-    candidates.push(resolve(process.cwd(), path))
-  }
+  const candidates = candidatesFor(path, bases)
   const seen = new Set<string>()
   const tried: string[] = []
   for (const candidate of candidates) {
@@ -117,6 +109,44 @@ function underAnyBase(target: string, bases: readonly string[]): boolean {
   }
   return false
 }
+/** Resolve candidate absolute paths for one reference under the given bases. */
+function candidatesFor(path: string, bases: readonly string[]): string[] {
+  if (isAbsolute(path)) {
+    return underAnyBase(path, bases) ? [path] : []
+  }
+  const out: string[] = []
+  for (const base of bases) {
+    if (base) out.push(resolve(base, path))
+  }
+  out.push(resolve(process.cwd(), path))
+  return out
+}
+
+/**
+ * Probe which references resolve to an existing regular file under the bases.
+ * @param paths - raw references as written in the message.
+ * @param bases - preview bases (client root, policy root, workspace roots).
+ * @returns The references that exist (as written, deduplicated, in order).
+ */
+async function probeExisting(paths: readonly string[], bases: readonly string[]): Promise<string[]> {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const path of paths) {
+    if (seen.has(path)) continue
+    seen.add(path)
+    for (const candidate of candidatesFor(path, bases)) {
+      try {
+        const info = await stat(candidate)
+        if (info.isFile()) {
+          out.push(path)
+          break
+        }
+      } catch { /* try next candidate */ }
+    }
+  }
+  return out
+}
+
 /**
  * Cordis plugin entry: mount the /mdp/read route on the web server.
  * @param ctx - Host plugin context (webServer injected).
@@ -146,7 +176,7 @@ export function apply(ctx: HostCtx): void {
         return
       }
       const msg = envelope as { type?: unknown; rpcId?: unknown; method?: unknown; payload?: unknown } | null
-      if (msg == null || typeof msg !== 'object' || msg.type !== 'client-request' || typeof msg.rpcId !== 'string' || (msg.method !== 'read' && msg.method !== 'mdp/read')) {
+            if (msg == null || typeof msg !== 'object' || msg.type !== 'client-request' || typeof msg.rpcId !== 'string' || (msg.method !== 'read' && msg.method !== 'mdp/read' && msg.method !== 'probe')) {
         respond(res, 400, { type: 'server-response', rpcId: typeof msg?.rpcId === 'string' ? msg.rpcId : 'invalid-request', result: { ok: false, error: { code: 'bad-request', message: 'invalid client-request message', details: {} } } })
         return
       }
@@ -184,6 +214,16 @@ export function apply(ctx: HostCtx): void {
       if (isAbsolute(path) && !underAnyBase(path, bases)) {
         respond(res, 200, { type: 'server-response', rpcId: msg.rpcId, result: { ok: false, error: { code: 'internal', message: `路径不在可预览的工作区内：${path}`, details: {} } } });
         return;
+      }
+      // Probe mode: batch existence check for chip filtering (no content read).
+      if (msg.method === 'probe') {
+        const rawPaths = (msg.payload as { paths?: unknown } | undefined)?.paths
+        const paths = Array.isArray(rawPaths)
+          ? rawPaths.filter((x): x is string => typeof x === 'string').slice(0, 50)
+          : []
+        const existing = await probeExisting(paths, bases)
+        respond(res, 200, { type: 'server-response', rpcId: msg.rpcId, result: { ok: true, value: { existing } } })
+        return
       }
       const result: RpcResult = await (async () => {
         const hit = await readFileAt(path, bases)

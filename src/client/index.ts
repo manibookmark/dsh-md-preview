@@ -156,14 +156,34 @@ export function apply(ctx: ClientCtx): void {
     return files.length === 0 ? null : { files }
   }
 
-  // ---- turn-tail chips ----
+  // ---- turn-tail chips (async existence probe removes dead references) ----
   function ChipRow(props: TailOwner & { matched: ChipMatch }): React.ReactElement | null {
     const files = props.matched?.files ?? []
-    if (files.length === 0) return null
+    const [existing, setExisting] = React.useState<readonly string[] | null>(null)
+    const key = files.join('\u0000')
+    React.useEffect(() => {
+      let alive = true
+      setExisting(null)
+      void (async () => {
+        try {
+          const res = await connection.rpc.call('/mdp', 'probe', { paths: [...files] })
+          if (alive && res.ok && res.value !== null && typeof res.value === 'object') {
+            const list = (res.value as { existing?: unknown }).existing
+            if (Array.isArray(list)) setExisting(list.filter((x): x is string => typeof x === 'string'))
+          }
+        } catch {
+          // Probe failure keeps every chip (the click-time error stays honest).
+        }
+      })()
+      return () => { alive = false }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [key])
+    const shown = existing === null ? files : files.filter((f) => existing.includes(f))
+    if (shown.length === 0) return null
     return React.createElement(
       'div', { className: 'mdp-tail' },
       React.createElement('span', { className: 'mdp-tail-label' }, '预览'),
-      files.map((p) => React.createElement('button', {
+      shown.map((p) => React.createElement('button', {
         key: p,
         className: 'mdp-chip',
         title: `点击预览：${p}`,
@@ -171,7 +191,6 @@ export function apply(ctx: ClientCtx): void {
       }, p)),
     )
   }
-
   // ---- embedded right-column preview rail (frame details column) ----
   function PreviewRail(): React.ReactElement | null {
     const [, force] = React.useState(0)
