@@ -137,7 +137,7 @@ export function apply(ctx: ClientCtx): void {
     store.rendered = true
     emit()
     try {
-      const res = await connection.rpc.call('/mdp', 'read', { path, root: '' })
+      const res = await connection.rpc.call('/mdp', 'read', { path, root: currentWorkspaceRoot(sessions) })
       if (res.ok && typeof res.value === 'object' && res.value !== null) {
         const v = res.value as { path?: unknown; content?: unknown }
         store.path = typeof v.path === 'string' ? v.path : path
@@ -175,7 +175,7 @@ export function apply(ctx: ClientCtx): void {
       setExisting(null)
       void (async () => {
         try {
-          const res = await connection.rpc.call('/mdp', 'probe', { paths: [...files] })
+          const res = await connection.rpc.call('/mdp', 'probe', { paths: [...files], root: currentWorkspaceRoot(sessions) })
           if (alive && res.ok && res.value !== null && typeof res.value === 'object') {
             const list = (res.value as { existing?: unknown }).existing
             if (Array.isArray(list)) setExisting(list.filter((x): x is string => typeof x === 'string'))
