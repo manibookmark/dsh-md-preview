@@ -1,19 +1,24 @@
 /**
- * dsh-md-preview — Host half.
+ * dsh-md-preview — Host half (rc.5-compatible).
  *
- * A Cordis plugin that answers one logical RPC endpoint over the DSH
- * connection transport:
+ * Answers one logical RPC endpoint over its own HTTP route:
  *
- *   GET endpoint `mdp/read` on the shared `/api` channel
+ *   POST /mdp/read   (client-request envelope, same shape as /api)
  *   payload: { path: string, root?: string }
  *   result:  { ok: true, value: { path, content } }
  *         |  { ok: false, error: { code: 'internal', message } }
  *
- * The client half computes the workspace root and sends either an absolute
- * path or a root-relative path; the handler tries several resolution bases in
- * order so relative references still work when the client could not resolve a
- * workspace.
+ * rc.5 note: the shared `/api` channel accepts exactly ONE interceptor,
+ * and the api-gateway owns it — a second `connection.rpc.intercept('/api')`
+ * throws "already has an interceptor". This plugin therefore registers a
+ * dedicated exact route on the webServer instead, guarded by a loopback
+ * trust fence, and reads files with node:fs directly (extension whitelist
+ * plus size cap).
  */
+
+import { readFile, stat } from 'node:fs/promises'
+import { isAbsolute, join, resolve } from 'node:path'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 
 /** Text-file extensions accepted by the preview endpoint. */
 export const TEXT_EXTS = [
@@ -25,109 +30,155 @@ export const TEXT_EXTS = [
 /** Maximum preview size in characters (about 400k). */
 export const MAX_PREVIEW_CHARS = 400_000
 
-/** Structural stand-in for the Host connection face (kept local on purpose). */
-interface HostConnection {
-  rpc: {
-    intercept(
-      channel: string,
-      matches: (endpoint: string) => boolean,
-      handler: (endpoint: string, payload: unknown) => Promise<RpcResult<unknown>>,
-      options: { authority: 'trusted-host' | 'loopback' },
-    ): () => Promise<void>
-  }
+/** Services this plugin needs before activating. */
+export const inject = ['webServer']
+
+/** Structural webServer face (route registration only). */
+interface WebServerLike {
+  register(route: {
+    kind: 'exact' | 'prefix'
+    path: string
+    handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+  }): () => void
 }
 
-/** Structural stand-in for the RPC result shape. */
-type RpcResult<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string; details?: unknown } }
-
-interface FileSystem {
-  resolve(path: string, opts?: { cwd?: string }): Promise<unknown>
-  stat(target: unknown): Promise<{ size?: number } | undefined>
-  readText(target: unknown): Promise<string>
-  processPath?(target: unknown): string
-}
-
-function readFile(fs: FileSystem, path: string, cwd?: string): Promise<string | null> {
-  return fs.resolve(path, cwd === undefined ? undefined : { cwd })
-    .then(async (target) => {
-      const info = await fs.stat(target)
-      if (info === undefined) return null
-      return fs.readText(target)
-    })
-    .catch(() => null)
-}
-
-/** Structural stand-in for the Host context face (services via ctx.get). */
+/** Structural Host context face. */
 interface HostCtx {
   get(name: string): unknown
-  inject(deps: readonly string[], cb: (ctx: HostCtx) => unknown): unknown
+  effect(fn: () => unknown, label?: string): unknown
 }
 
-interface ConnectionCtx extends HostCtx {
-  connection: HostConnection
+interface RpcErrorBody { code: string; message: string; details: Record<string, unknown> }
+type RpcResult = { ok: true; value: { path: string; content: string } }
+  | { ok: false; error: RpcErrorBody }
+
+/** Loopback trust fence: the preview route only answers loopback callers. */
+function isLoopbackHost(hostHeader: string | undefined): boolean {
+  if (typeof hostHeader !== 'string' || hostHeader === '') return false
+  const host = hostHeader.split(':')[0].toLowerCase()
+  return host === '127.0.0.1' || host === 'localhost' || host === '[::1]'
 }
 
-/** Cordis plugin entry. */
+/** Collect the request body as UTF-8 text. */
+async function readBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = []
+  for await (const chunk of req) chunks.push(chunk as Buffer)
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+function respond(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json' })
+  res.end(JSON.stringify(body))
+}
+
+/**
+ * Read one text file within the size cap. Absolute paths are used as-is;
+ * relative paths are tried against every candidate base in order.
+ * @returns null when the file does not exist under any base.
+ */
+async function readFileAt(path: string, bases: readonly string[]): Promise<{ path: string; content: string } | null> {
+  const candidates: string[] = [];
+  if (isAbsolute(path)) {
+    candidates.push(path)
+  } else {
+    for (const base of bases) {
+      if (base) candidates.push(resolve(base, path))
+    }
+    candidates.push(resolve(process.cwd(), path))
+  }
+  const seen = new Set<string>()
+  for (const candidate of candidates) {
+    if (seen.has(candidate)) continue
+    seen.add(candidate)
+    try {
+      const info = await stat(candidate)
+      if (!info.isFile()) continue
+      if (info.size > MAX_PREVIEW_CHARS * 4) return null
+      const content = await readFile(candidate, 'utf8')
+      if (content.length > MAX_PREVIEW_CHARS) return null
+      return { path: candidate, content }
+    } catch {
+      /* try next candidate */
+    }
+  }
+  return null
+}
+
+/**
+ * Cordis plugin entry: mount the /mdp/read route on the web server.
+ * @param ctx - Host plugin context (webServer injected).
+ */
 export function apply(ctx: HostCtx): void {
-  // `connection` is a hard dependency; the composition declares it via inject.
-  ctx.inject(['connection'], (connectionCtx) => {
-    const connection = (connectionCtx as ConnectionCtx).connection
-    return connection.rpc.intercept(
-        '/api',
-        (endpoint) => endpoint === 'mdp/read',
-        async (_endpoint, payload) => {
-          const raw = (payload as { path?: unknown } | undefined)?.path
-          const path = typeof raw === 'string' ? raw.trim() : ''
-          if (path === '') return { ok: false as const, error: { code: 'internal', message: '空路径', details: {} } }
-
-          const extMatch = path.match(/\.([A-Za-z0-9]+)$/)
-          const ext = extMatch ? extMatch[1].toLowerCase() : ''
-          if (!TEXT_EXTS.includes(ext as (typeof TEXT_EXTS)[number])) {
-            return { ok: false as const, error: { code: 'internal', message: `不支持预览的格式：.${ext || '?'}`, details: {} } }
+  const webServer = ctx.get('webServer') as WebServerLike | undefined
+  if (webServer === undefined) return
+  ctx.effect(() => webServer.register({
+    kind: 'exact',
+    path: '/mdp/read',
+    handler: async (req, res) => {
+      if (!isLoopbackHost(req.headers?.host)) {
+        res.writeHead(403)
+        res.end('forbidden')
+        return
+      }
+      if (req.method !== 'POST') {
+        res.writeHead(405, { 'content-type': 'text/plain' })
+        res.end('method not allowed')
+        return
+      }
+      let envelope: unknown
+      try {
+        envelope = JSON.parse(await readBody(req))
+      } catch {
+        respond(res, 400, { type: 'server-response', rpcId: 'invalid-request', result: { ok: false, error: { code: 'bad-request', message: 'body is not JSON', details: {} } } })
+        return
+      }
+      const msg = envelope as { type?: unknown; rpcId?: unknown; method?: unknown; payload?: unknown } | null
+      if (msg == null || typeof msg !== 'object' || msg.type !== 'client-request' || typeof msg.rpcId !== 'string' || (msg.method !== 'read' && msg.method !== 'mdp/read')) {
+        respond(res, 400, { type: 'server-response', rpcId: typeof msg?.rpcId === 'string' ? msg.rpcId : 'invalid-request', result: { ok: false, error: { code: 'bad-request', message: 'invalid client-request message', details: {} } } })
+        return
+      }
+      const raw = (msg.payload as { path?: unknown; root?: unknown } | undefined)?.path
+      const path = typeof raw === 'string' ? raw.trim() : ''
+      if (path === '') {
+        respond(res, 200, { type: 'server-response', rpcId: msg.rpcId, result: { ok: false, error: { code: 'internal', message: '空路径', details: {} } } })
+        return
+      }
+      const extMatch = path.match(/\.([A-Za-z0-9]+)$/)
+      const ext = extMatch ? extMatch[1].toLowerCase() : ''
+      if (!TEXT_EXTS.includes(ext as (typeof TEXT_EXTS)[number])) {
+        respond(res, 200, { type: 'server-response', rpcId: msg.rpcId, result: { ok: false, error: { code: 'internal', message: `不支持预览的格式：.${ext || '?'}`, details: {} } } })
+        return
+      }
+      // Candidate bases: client-provided root first, then policy root,
+      // then every registered workspace root (rc.5 shapes read defensively).
+      const bases: string[] = [];
+      const root = (msg.payload as { root?: unknown } | undefined)?.root
+      if (typeof root === 'string' && root !== '') bases.push(root)
+      try {
+        const policy = ctx.get('sandboxPolicy') as { workspaceRoot?: string } | undefined
+        if (policy?.workspaceRoot) bases.push(policy.workspaceRoot)
+      } catch { /* ignore */ }
+      try {
+        const registry = ctx.get('workspaceRegistry') as { list?: () => unknown } | undefined
+        const all = registry?.list?.() as Array<{ path?: string; cwd?: string }> | undefined
+        if (Array.isArray(all)) {
+          for (const w of all) {
+            const p = w.path || w.cwd
+            if (p) bases.push(p)
           }
-
-          const fs = ctx.get('fs') as FileSystem | undefined
-          if (fs === undefined) {
-            return { ok: false as const, error: { code: 'internal', message: '文件服务不可用', details: {} } }
-          }
-
-          // Candidate resolution bases: client-provided workspace root first,
-          // then the provider default, then policy/registry roots.
-          const cwds: string[] = []
-          const root = (payload as { root?: unknown } | undefined)?.root
-          if (typeof root === 'string' && root !== '') cwds.push(root)
-          try {
-            const policy = ctx.get('sandboxPolicy') as { workspaceRoot?: string } | undefined
-            if (policy?.workspaceRoot) cwds.push(policy.workspaceRoot)
-          } catch { /* ignore */ }
-          try {
-            const registry = ctx.get('workspaceRegistry') as { list?: () => Promise<Array<{ path?: string; cwd?: string }>> } | undefined
-            const all = registry?.list ? await registry.list() : []
-            for (const w of all) {
-              const p = w.path || w.cwd
-              if (p) cwds.push(p)
-            }
-          } catch { /* ignore */ }
-
-          const uniq = cwds.filter((v, i, a) => a.indexOf(v) === i)
-          const attempts: Array<string | undefined> = [undefined, ...uniq]
-          const tried: string[] = []
-          for (const cwd of attempts) {
-            const label = cwd ?? '(默认基准)'
-            const content = await readFile(fs, path, cwd)
-            if (content === null) {
-              tried.push(`${label}→文件不存在`)
-              continue
-            }
-            if (content.length > MAX_PREVIEW_CHARS) {
-              return { ok: false as const, error: { code: 'internal', message: '文件过大（超过 40 万字），拒绝预览', details: {} } }
-            }
-            return { ok: true as const, value: { path, content } }
-          }
-          return { ok: false as const, error: { code: 'internal', message: `文件不存在：${path}（尝试过：${tried.join('；')}）`, details: {} } }
-        },
-        { authority: 'loopback' },
-      )
+        }
+      } catch { /* ignore */ }
+      const result: RpcResult = await (async () => {
+        const hit = await readFileAt(path, bases)
+        if (hit === null) {
+          return { ok: false as const, error: { code: 'internal' as const, message: `文件不存在或不是常规文件：${path}`, details: {} } }
+        }
+        if (hit.content.length > MAX_PREVIEW_CHARS) {
+          return { ok: false as const, error: { code: 'internal' as const, message: '文件过大（超过 40 万字），拒绝预览', details: {} } }
+        }
+        return { ok: true as const, value: { path: hit.path, content: hit.content } }
+      })()
+      respond(res, 200, { type: 'server-response', rpcId: msg.rpcId, result })
     },
-  )
+  }), 'dsh-md-preview: /mdp/read route')
 }

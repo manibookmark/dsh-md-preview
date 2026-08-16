@@ -9,11 +9,13 @@
  *   and shows it in a floating panel (`shell.overlay`) with a rendered/raw
  *   toggle.
  *
- * Communication with the Host uses the DSH connection RPC transport:
- *   connection.rpc.call('/api', 'mdp/read', { path })
- * The path travels as written (relative references resolve on the Host
- * against its multi-base fallback: default cwd, sandbox policy root, and
- * every registered workspace root).
+ * Communication with the Host uses the DSH connection RPC transport over
+ * the plugin's own route:
+ *   connection.rpc.call('/mdp', 'read', { path })
+ * (rc.5: the shared `/api` channel is gateway-exclusive, so the host half
+ * mounts a dedicated `/mdp/read` route instead.) The path travels as
+ * written (relative references resolve on the Host against its multi-base
+ * fallback: client root, sandbox policy root, registered workspace roots).
  */
 import * as React from 'react'
 import { styles } from './styles.ts'
@@ -88,7 +90,7 @@ export function apply(ctx: ClientCtx): void {
     store.rendered = true
     emit()
     try {
-      const res = await connection.rpc.call('/api', 'mdp/read', { path, root: '' })
+      const res = await connection.rpc.call('/mdp', 'read', { path, root: '' })
       if (res.ok && typeof res.value === 'object' && res.value !== null) {
         const v = res.value as { path?: unknown; content?: unknown }
         store.path = typeof v.path === 'string' ? v.path : path
