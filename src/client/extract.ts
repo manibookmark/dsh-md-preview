@@ -67,3 +67,26 @@ export function assistantTextOf(turn: unknown): string {
   }
   return parts.join('\n')
 }
+
+/**
+ * Keep only references that can resolve inside the current workspace.
+ * Relative paths stay (the Host resolves them under workspace roots);
+ * absolute/rooted paths must live under `root` (case-insensitive prefix,
+ * both slash directions normalised). Everything else is noise from prose
+ * (paths merely mentioned in messages, outside the session's folder) and is
+ * dropped so clicking can never fail on an out-of-workspace file.
+ */
+export function filterToWorkspace(files: readonly string[], root: string): string[] {
+  if (root === '') return [...files]
+  const rootNorm = root.replace(/\\/g, '/').replace(/[\/]+$/, '').toLowerCase()
+  const out: string[] = []
+  for (const f of files) {
+    const norm = f.replace(/\\/g, '/')
+    if (/^[A-Za-z]:\//.test(norm) || norm.startsWith('/')) {
+      if (norm.toLowerCase().startsWith(rootNorm + '/')) out.push(f)
+    } else {
+      out.push(f)
+    }
+  }
+  return out
+}

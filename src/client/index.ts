@@ -22,7 +22,7 @@
 import * as React from 'react'
 import { styles } from './styles.ts'
 import { renderBlocks } from './render.ts'
-import { filesOf, assistantTextOf } from './extract.ts'
+import { filesOf, assistantTextOf, filterToWorkspace } from './extract.ts'
 
 /** Structural stand-in for the connection handle (type-only in practice). */
 interface ConnectionHandle {
@@ -56,6 +56,22 @@ interface ChipMatch {
   files: readonly string[]
 }
 
+
+/** Structural stand-in for the sessions service (current session cwd). */
+interface SessionsHandle {
+  list?: {
+    getSnapshot(): { current?: string; byId?: Record<string, { cwd?: string }> } | undefined
+  }
+}
+
+/** Current session workspace root, or '' when unavailable. */
+function currentWorkspaceRoot(sessions: SessionsHandle | undefined): string {
+  const snap = sessions?.list?.getSnapshot?.()
+  const id = snap?.current
+  const cwd = id === undefined ? undefined : snap?.byId?.[id]?.cwd
+  return typeof cwd === 'string' ? cwd : ''
+}
+
 /** Minimal client context face (services are obtained through ctx.get). */
 interface ClientCtx {
   get(name: string): unknown
@@ -63,7 +79,7 @@ interface ClientCtx {
 }
 
 /** Required client services (declared in the `dsh.client` manifest too). */
-export const inject = ['slots', 'connection', 'layout']
+export const inject = ['slots', 'connection', 'layout', 'sessions']
 
 /** Client plugin body. */
 export function apply(ctx: ClientCtx): void {
@@ -73,6 +89,7 @@ export function apply(ctx: ClientCtx): void {
     register(opts: Record<string, unknown>, render: (props: unknown) => unknown): () => void
   } | undefined
   const layout = ctx.get('layout') as LayoutHandle | undefined
+  const sessions = ctx.get('sessions') as SessionsHandle | undefined
   if (!connection || !slots) return
 
   // ---- shared preview store ----
@@ -135,7 +152,7 @@ export function apply(ctx: ClientCtx): void {
 
   // ---- turn-tail chip selector (chain contract: return null to decline) ----
   function selectChips(owner: TailOwner): ChipMatch | null {
-    const files = filesOf(assistantTextOf(owner.turn))
+    const files = filterToWorkspace(filesOf(assistantTextOf(owner.turn)), currentWorkspaceRoot(sessions))
     return files.length === 0 ? null : { files }
   }
 

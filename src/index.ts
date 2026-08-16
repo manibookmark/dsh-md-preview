@@ -106,6 +106,17 @@ async function readFileAt(path: string, bases: readonly string[]): Promise<{ pat
   return { path: '', content: '', tried }
 }
 
+
+/** Case-insensitive containment test (both slash directions normalised). */
+function underAnyBase(target: string, bases: readonly string[]): boolean {
+  const norm = target.replace(/\\/g, '/').toLowerCase()
+  for (const base of bases) {
+    if (!base) continue
+    const b = base.replace(/\\/g, '/').replace(/[\/]+$/, '').toLowerCase()
+    if (norm === b || norm.startsWith(b + '/')) return true
+  }
+  return false
+}
 /**
  * Cordis plugin entry: mount the /mdp/read route on the web server.
  * @param ctx - Host plugin context (webServer injected).
@@ -151,25 +162,29 @@ export function apply(ctx: HostCtx): void {
         respond(res, 200, { type: 'server-response', rpcId: msg.rpcId, result: { ok: false, error: { code: 'internal', message: `不支持预览的格式：.${ext || '?'}`, details: {} } } })
         return
       }
-      // Candidate bases: client-provided root first, then policy root,
-      // then every registered workspace root (rc.5 shapes read defensively).
+      // Out-of-workspace guard: absolute paths must live under a preview base
+      // (client root, sandbox policy root, or a registered workspace root).
       const bases: string[] = [];
-      const root = (msg.payload as { root?: unknown } | undefined)?.root
-      if (typeof root === 'string' && root !== '') bases.push(root)
+      const root = (msg.payload as { root?: unknown } | undefined)?.root;
+      if (typeof root === 'string' && root !== '') bases.push(root);
       try {
-        const policy = ctx.get('sandboxPolicy') as { workspaceRoot?: string } | undefined
-        if (policy?.workspaceRoot) bases.push(policy.workspaceRoot)
+        const policy = ctx.get('sandboxPolicy') as { workspaceRoot?: string } | undefined;
+        if (policy?.workspaceRoot) bases.push(policy.workspaceRoot);
       } catch { /* ignore */ }
       try {
-        const registry = ctx.get('workspaceRegistry') as { list?: () => unknown } | undefined
-        const all = registry?.list?.() as Array<{ path?: string; cwd?: string }> | undefined
+        const registry = ctx.get('workspaceRegistry') as { list?: () => unknown } | undefined;
+        const all = registry?.list?.() as Array<{ path?: string; cwd?: string }> | undefined;
         if (Array.isArray(all)) {
           for (const w of all) {
-            const p = w.path || w.cwd
-            if (p) bases.push(p)
+            const wp = w.path || w.cwd;
+            if (wp) bases.push(wp);
           }
         }
       } catch { /* ignore */ }
+      if (isAbsolute(path) && !underAnyBase(path, bases)) {
+        respond(res, 200, { type: 'server-response', rpcId: msg.rpcId, result: { ok: false, error: { code: 'internal', message: `路径不在可预览的工作区内：${path}`, details: {} } } });
+        return;
+      }
       const result: RpcResult = await (async () => {
         const hit = await readFileAt(path, bases)
         if (hit === null || hit.content === '') {
