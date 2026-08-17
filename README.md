@@ -1,59 +1,56 @@
 # dsh-md-preview
 
-[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Web 的页内 Markdown 文件预览插件。
+> DeepSeek Harness Web 的页内 Markdown 预览与「选中批注」插件。
 
-对话里每条完成的回复底部，会自动生成该回复提到的文件 chips（`.md`、`.txt`、`.py`、`.json` 等文本文件）；点击 chip，页面右侧的嵌入式详情列直接预览文件内容（对话列自动收缩，随时可折叠/展开）——支持**渲染模式**（自带迷你 Markdown 渲染器：标题/粗斜体/代码块/列表/引用/表格/链接）与**原文模式**切换。
+<p align="center">
+  <img src="assets/overview.svg" width="720" alt="总览：对话中的文件 chips 与右侧预览面板" />
+</p>
+
+在 AI 的回复下方自动生成所提及文件的预览入口；点击即可在页面内渲染 Markdown，并支持**选中文字直接批注**——把你的修改意见连同原文行号写回输入框，让 AI 精准改稿。
+
+<p align="center">
+  <img src="assets/comment.svg" width="720" alt="选中文字弹出批注框，回车写入带行号的指令" />
+</p>
 
 ## 功能
 
-- 回复尾部自动提取文件引用并生成可点击 chips（每次最多 24 个，去重）
-- 嵌入式右侧预览列（复用框架 details 列）：渲染/原文切换、路径标题、错误提示、超限保护（>40 万字拒绝），可随时折叠
-- Host 端统一走 DSH Connection RPC（`/api` 通道 `mdp/read` 端点），文件解析支持多基准回退（客户端工作区根优先）
-- 信任策略：`loopback` authority，仅本机回环页面可调用读取
-- 不依赖第三方 Markdown 库，渲染器为自写最小实现
+- **文件 chips**：每条回复末尾自动提取文中提到的文本文件（`.md` `.txt` `.py` `.json` 等），生成可点击的预览入口。
+- **页内预览**：点击 chip，在右侧详情列直接渲染 Markdown（标题 / 粗斜体 / 代码块 / 列表 / 引用 / 表格 / 链接），无需离开对话。
+- **渲染 / 原文切换**：一键在渲染视图与原始文本之间切换，并支持 **全屏**放大预览。
+- **选中批注**：在预览里框选任意文字，松手即弹出批注框，回车后生成一条带**原文行号**的清晰指令写入输入框，例如：
 
-## 安装（在 DSH 部署中）
+  > 原文第 7 行："天没亮他就起了身"（这个时辰是不是不对，应该天亮了吧）
 
-插件包需要同时挂载 Host 半（Cordis 插件）与 Client 半（Web 插件）。
+  可连续批注多次，发送时 AI 会一次性拿到所有修改点。
+- 大文件分块渐进渲染，不卡顿。
 
-1. 安装包到部署目录：
+## 安装
 
-   ```bash
-   cd <your-deepseek-harness-deployment>
-   pnpm add dsh-md-preview
-   ```
-
-2. 在部署的 Host 组合（`cordis.yml`）中添加一行插件引用，例如：
-
-   ```yaml
-   plugins:
-     dsh-md-preview: {}
-   ```
-
-3. 重新构建 Web 产物（或按部署的 client 插件扫描机制触发重建），刷新页面。
-
-4. 确认：部署的 `dsh.client` 扫描会拾取带 `"dsh": { "client": {...} }` 清单的包；本包已声明。
-
-> 依赖约束：需 DSH Web 运行时支持 `window.__ModuleLoader__` 插件协议与 `@deepseek-ai/dsh-client-*` 系列包（`0.0.1-rc.5` / `0.1.0-rc.5` / `0.1.0-rc.6` 均兼容，代码按 rc.5 运行时的链槽契约编写）。
-
-## 开发
+在部署 DeepSeek Harness 的目录中：
 
 ```bash
-pnpm install
-pnpm build        # 产出 lib/index.js（Host）+ lib/client.js（Client）
+pnpm add dsh-md-preview
 ```
 
-产物 `lib/client.js` 以 DSH 模块加载协议打包（`window.__ModuleLoader__.load({ id, factory })`），平台模块（react、@deepseek-ai/cordis、slots 等）保持 external，由运行时模块表提供。
+然后在 Host 组合配置（`cordis.yml`）里加一行：
 
-## 工作原理
+```yaml
+plugins:
+  dsh-md-preview: {}
+```
 
-- **Client**（`src/client/index.ts`）：注入 `slots`/`connection`；在 `conversation.chat.turnTail` 链槽注册 chips（从会话快照按 `seq` 提取消息文本，正则识别带路径的文本文件引用）；在 `shell.overlay` 注册预览面板；样式以插件属主 `<style data-plugin>` 注入并在卸载时移除。
-- **Host**（`src/index.ts`）：通过 `ctx.inject(['connection'])` 在 `/api` 通道拦截 `mdp/read` 端点，经 `fs` 服务读取文件（扩展名白名单、大小上限），返回 `RpcResult`。
-- **工作区解析**：Client 用 `useSession`/`useWorkspaces` 计算当前工作区根，拼绝对路径下发；Host 侧另有默认基准、`sandboxPolicy.workspaceRoot`、`workspaceRegistry` 等回退。
+重新构建并刷新页面即可。本包已自带 `dsh` 客户端清单，部署的 Web 运行时会自动加载。
 
-## 隐私与信任
+> 需要 DSH Web 运行时支持插件协议（兼容 `0.0.1-rc.5` / `0.1.0-rc.5` / `0.1.0-rc.6`）。
 
-预览只在当前部署内读取工作区文件，读取端点以 `loopback` authority 注册；插件不含任何网络上报。
+## 使用
+
+1. 让 AI 生成或修改带文件的回复，回复下方会出现文件 **chips**。
+2. 点击 chip，文件在右侧**预览面板**打开。
+3. 用顶部 `渲染 / 原文` 切换视图，或点 `⤢` **全屏**查看。
+4. 在预览里**鼠标框选**要改的文字 → 弹出批注框 → 输入意见并**回车**：
+   - 自动按原文行号生成指令，追加进底部**输入框**；
+   - 可多次批注，最后把整段指令一起发给 AI 即可。
 
 ## License
 

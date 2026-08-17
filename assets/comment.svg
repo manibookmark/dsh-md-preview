@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="500" viewBox="0 0 920 500" font-family="system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif">
+  <rect width="920" height="500" rx="14" fill="#1e1e22"/>
+  <text x="40" y="46" fill="#ffffff" font-size="21" font-weight="700">选中文字 → 批注 → 写回输入框</text>
+  <text x="40" y="70" fill="#9aa0aa" font-size="13">在预览里框选任意文字，松手即弹出批注框，回车后生成带行号的指令</text>
+
+  <!-- preview -->
+  <rect x="40" y="92" width="560" height="288" rx="10" fill="#1b1b20" stroke="#3a3a44"/>
+  <rect x="40" y="92" width="560" height="32" rx="10" fill="#2f2f37"/>
+  <text x="56" y="113" fill="#cfd3da" font-size="12" font-family="monospace">第017章.md · 渲染</text>
+  <text x="56" y="158" fill="#d6d9de" font-size="12">后半夜他再没睡着，月亮照得屋里亮堂堂。</text>
+  <text x="56" y="182" fill="#d6d9de" font-size="12">一闭眼，眼前就是那十个没见着脸的人。</text>
+  <rect x="56" y="196" width="120" height="22" rx="3" fill="#b5893f" opacity="0.55"/>
+  <text x="56" y="213" fill="#f3e6cf" font-size="12" font-weight="600">天没亮他就起了身</text>
+  <text x="176" y="213" fill="#d6d9de" font-size="12">，家里人还都睡着。</text>
+  <text x="56" y="240" fill="#d6d9de" font-size="12">西屋里小月翻了个身。</text>
+
+  <!-- popup -->
+  <rect x="196" y="250" width="284" height="118" rx="8" fill="#23232a" stroke="#4a4a55"/>
+  <text x="212" y="278" fill="#cfd3da" font-size="12">“天没亮他就起了身”</text>
+  <rect x="212" y="290" width="252" height="44" rx="6" fill="#15151a" stroke="#4a4a55"/>
+  <text x="224" y="317" fill="#8a909b" font-size="11">输入批注，回车确认…</text>
+  <text x="212" y="356" fill="#7f8590" font-size="10">回车写入输入框 · 点外部关闭</text>
+
+  <!-- composer -->
+  <rect x="40" y="404" width="840" height="76" rx="10" fill="#26262c"/>
+  <text x="56" y="430" fill="#cfd3da" font-size="12" font-weight="600">输入框</text>
+  <rect x="56" y="440" width="808" height="28" rx="6" fill="#15151a" stroke="#3a3a44"/>
+  <text x="70" y="459" fill="#e6e8ec" font-size="12" font-family="monospace">原文第 7 行："天没亮他就起了身"（这个时辰是不是不对，应该天亮了吧）</text>
+</svg>

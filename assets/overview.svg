@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="500" viewBox="0 0 920 500" font-family="system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif">
+  <rect width="920" height="500" rx="14" fill="#1e1e22"/>
+  <text x="40" y="46" fill="#ffffff" font-size="21" font-weight="700">dsh-md-preview · 页内 Markdown 预览</text>
+  <text x="40" y="70" fill="#9aa0aa" font-size="13">在对话里直接预览 AI 提到的文件，选中文字即可批注、让 AI 精准改稿</text>
+
+  <!-- left: chat -->
+  <rect x="40" y="92" width="500" height="378" rx="10" fill="#26262c"/>
+  <rect x="40" y="92" width="500" height="34" rx="10" fill="#2f2f37"/>
+  <circle cx="60" cy="109" r="5" fill="#6f7681"/>
+  <text x="76" y="113" fill="#cfd3da" font-size="13" font-weight="600">对话</text>
+  <rect x="56" y="142" width="468" height="150" rx="8" fill="#1f1f25" stroke="#34343c"/>
+  <text x="72" y="168" fill="#e6e8ec" font-size="12">已修改第 7 行，并同步更新审校记录：</text>
+  <text x="72" y="192" fill="#9aa0aa" font-size="11">后半夜他再没睡着……天一亮他就起了身……</text>
+  <text x="72" y="212" fill="#9aa0aa" font-size="11">月光挪到后半夜，既合天象又呼应月相递进。</text>
+  <text x="56" y="314" fill="#cfd3da" font-size="12" font-weight="600">预览</text>
+  <rect x="56" y="326" width="244" height="26" rx="13" fill="#34343c"/>
+  <text x="72" y="343" fill="#cdd6e0" font-size="11" font-family="monospace">大纲/细纲_第017章…md</text>
+  <rect x="308" y="326" width="120" height="26" rx="13" fill="#34343c"/>
+  <text x="322" y="343" fill="#cdd6e0" font-size="11" font-family="monospace">第017章.md</text>
+  <rect x="56" y="362" width="140" height="26" rx="13" fill="#34343c"/>
+  <text x="72" y="379" fill="#cdd6e0" font-size="11" font-family="monospace">README.md</text>
+  <text x="56" y="430" fill="#7f8590" font-size="11">点击任意 chip，即可在右侧预览文件</text>
+
+  <!-- right: preview -->
+  <rect x="560" y="92" width="320" height="378" rx="10" fill="#1b1b20" stroke="#3a3a44"/>
+  <rect x="560" y="92" width="320" height="34" rx="10" fill="#2f2f37"/>
+  <text x="576" y="114" fill="#cfd3da" font-size="12" font-family="monospace">第017章.md</text>
+  <text x="792" y="114" fill="#9aa0aa" font-size="12">渲染 ⤢ »</text>
+  <text x="576" y="156" fill="#ffffff" font-size="16" font-weight="700">第七章 · 夜行</text>
+  <text x="576" y="186" fill="#d6d9de" font-size="12">天一亮他就起了身，院里……</text>
+  <text x="576" y="206" fill="#d6d9de" font-size="12">西屋里小月翻了个身。</text>
+  <rect x="576" y="224" width="288" height="58" rx="6" fill="#15151a" stroke="#3a3a44"/>
+  <text x="588" y="244" fill="#8fd0a0" font-size="11" font-family="monospace">code block</text>
+  <text x="588" y="264" fill="#8fd0a0" font-size="11" font-family="monospace">  const x = 1</text>
+  <text x="576" y="308" fill="#d6d9de" font-size="12">• 列表项一</text>
+  <text x="576" y="328" fill="#d6d9de" font-size="12">• 列表项二</text>
+  <text x="576" y="364" fill="#9aa0aa" font-size="11">支持 渲染 / 原文 切换与全屏</text>
+</svg>

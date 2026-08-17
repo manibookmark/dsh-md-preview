@@ -1,6 +1,6 @@
 {
   "name": "dsh-md-preview",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "In-page Markdown preview for DeepSeek Harness Web: file chips under assistant turns, rendered preview in a floating panel, with raw/rendered toggle.",
   "keywords": [
     "deepseek-harness",
@@ -35,7 +35,8 @@
     }
   },
   "files": [
-    "lib"
+    "lib",
+    "assets"
   ],
   "scripts": {
     "build": "tsdown --config tsdown.node.ts && tsdown --config tsdown.client.ts",
