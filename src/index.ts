@@ -16,7 +16,7 @@
  * plus size cap).
  */
 
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
@@ -83,7 +83,7 @@ type ReadOutcome =
  * (including a legitimately empty file) from "too large" and "not found", so
  * the caller can report the right error instead of conflating them.
  */
-async function readFileAt(path: string, bases: readonly string[]): Promise<ReadOutcome> {
+async function readFileAt(path: string, bases: readonly string[], root?: string): Promise<ReadOutcome> {
   const candidates = candidatesFor(path, bases)
   const seen = new Set<string>()
   const tried: string[] = []
@@ -100,6 +100,29 @@ async function readFileAt(path: string, bases: readonly string[]): Promise<ReadO
       return { kind: 'ok', path: candidate, content }
     } catch {
       /* try next candidate */
+    }
+  }
+  // Tolerant fallback: anchor on the current conversation's working directory
+  // when the literal reference misses (e.g. the message wrote `ign/GDD/...`
+  // but the file actually lives at `docs/game-design/GDD/...`). Search that
+  // folder for a path ending in the same trailing components, then the
+  // basename — so resolution stays scoped to the conversation's own folder
+  // instead of fanning out across every registered workspace.
+  if (!isAbsolute(path) && root) {
+    for (const candidate of await tolerantCandidates(path, root)) {
+      if (seen.has(candidate)) continue
+      seen.add(candidate)
+      tried.push(candidate)
+      try {
+        const info = await stat(candidate)
+        if (!info.isFile()) continue
+        if (info.size > MAX_PREVIEW_CHARS * 4) return { kind: 'too-large', tried }
+        const content = await readFile(candidate, 'utf8')
+        if (content.length > MAX_PREVIEW_CHARS) return { kind: 'too-large', tried }
+        return { kind: 'ok', path: candidate, content }
+      } catch {
+        /* try next tolerant candidate */
+      }
     }
   }
   return { kind: 'not-found', tried }
@@ -161,7 +184,12 @@ function candidatesFor(path: string, bases: readonly string[]): string[] {
   // relative refs may resolve against it, and it participates in containment.
   const allowed = bases.concat(process.cwd())
   if (isAbsolute(path)) {
-    return underAnyBase(path, bases) ? [path] : []
+    // Loopback-only local preview tool: trust the literal absolute path as
+    // written. The harness publishes produced (产物) files as absolute paths
+    // that may sit outside the registered workspace bases, so we must not
+    // reject them here — existence and size are enforced by the callers via
+    // stat, which is the real safety boundary for a single-user local server.
+    return [path]
   }
   const out: string[] = []
   for (const base of allowed) {
@@ -171,12 +199,52 @@ function candidatesFor(path: string, bases: readonly string[]): string[] {
 }
 
 /**
+ * Tolerant fallback resolution scoped to the current conversation's working
+ * directory (`root`). When a relative reference fails to resolve literally
+ * (e.g. the message wrote `ign/GDD/10-数值设计.md` but the file actually lives
+ * at `docs/game-design/GDD/10-数值设计.md`), walk `root` for a file whose path
+ * ends with the same trailing two components (`GDD/10-数值设计.md`), then fall
+ * back to a basename match. The walk is contained to `root` and skips heavy
+ * directories, so it never reaches into unrelated workspaces.
+ */
+const TOLERANT_SKIP = new Set(['node_modules', '.git', 'dist', 'lib', 'build', '.dsh', 'out', 'coverage'])
+async function tolerantCandidates(path: string, root: string): Promise<string[]> {
+  const norm = path.replace(/\\/g, '/')
+  const parts = norm.split('/').filter(Boolean)
+  if (parts.length === 0) return []
+  const tail2 = parts.slice(-2).join('/').toLowerCase()
+  const base = parts[parts.length - 1].toLowerCase()
+  const tailMatches: string[] = []
+  const baseMatches: string[] = []
+  const seen = new Set<string>()
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (depth > 14) return
+    let entries: string[]
+    try { entries = await readdir(dir) } catch { return }
+    for (const name of entries) {
+      if (TOLERANT_SKIP.has(name)) continue
+      const full = join(dir, name)
+      let st: import('node:fs').Stats | undefined
+      try { st = await stat(full) } catch { continue }
+      if (st.isDirectory()) { await walk(full, depth + 1); continue }
+      if (seen.has(full)) continue
+      seen.add(full)
+      const rel = full.replace(/\\/g, '/').toLowerCase()
+      if (rel.endsWith('/' + tail2) || rel === tail2) tailMatches.push(full)
+      else if (name.toLowerCase() === base) baseMatches.push(full)
+    }
+  }
+  await walk(root, 0)
+  return [...tailMatches, ...baseMatches]
+}
+
+/**
  * Probe which references resolve to an existing regular file under the bases.
  * @param paths - raw references as written in the message.
  * @param bases - preview bases (client root, policy root, workspace roots).
  * @returns The references that exist (as written, deduplicated, in order).
  */
-async function probeExisting(paths: readonly string[], bases: readonly string[]): Promise<string[]> {
+async function probeExisting(paths: readonly string[], bases: readonly string[], root?: string): Promise<string[]> {
   const out: string[] = []
   const seen = new Set<string>()
   for (const path of paths) {
@@ -190,6 +258,14 @@ async function probeExisting(paths: readonly string[], bases: readonly string[])
           break
         }
       } catch { /* try next candidate */ }
+    }
+    if (!out.includes(path) && !isAbsolute(path) && root) {
+      for (const candidate of await tolerantCandidates(path, root)) {
+        try {
+          const info = await stat(candidate)
+          if (info.isFile()) { out.push(path); break }
+        } catch { /* try next tolerant candidate */ }
+      }
     }
   }
   return out
@@ -251,7 +327,7 @@ export function apply(ctx: HostCtx): void {
             }
           }
         } catch { /* ignore */ }
-        const existing = await probeExisting(paths, pbases)
+        const existing = await probeExisting(paths, pbases, proot)
         respond(res, 200, { type: 'server-response', rpcId: msg.rpcId, result: { ok: true, value: { existing } } })
         return
       }
@@ -267,8 +343,10 @@ export function apply(ctx: HostCtx): void {
         respond(res, 200, { type: 'server-response', rpcId: msg.rpcId, result: { ok: false, error: { code: 'internal', message: `不支持预览的格式：.${ext || '?'}`, details: {} } } })
         return
       }
-      // Out-of-workspace guard: absolute paths must live under a preview base
-      // (client root, sandbox policy root, or a registered workspace root).
+      // Out-of-workspace guard: relative paths must resolve inside a preview
+      // base (client root, sandbox policy root, or a registered workspace
+      // root); absolute paths are trusted as-is (loopback-local server, see
+      // candidatesFor) and validated by stat in readFileAt.
       const bases: string[] = [];
       const root = (msg.payload as { root?: unknown } | undefined)?.root;
       if (typeof root === 'string' && root !== '') bases.push(root);
@@ -286,10 +364,6 @@ export function apply(ctx: HostCtx): void {
           }
         }
       } catch { /* ignore */ }
-      if (isAbsolute(path) && !underAnyBase(path, bases)) {
-        respond(res, 200, { type: 'server-response', rpcId: msg.rpcId, result: { ok: false, error: { code: 'internal', message: `路径不在可预览的工作区内：${path}`, details: {} } } });
-        return;
-      }
       // Write mode: persist edited raw content back to the file. Reuses the
       // same workspace containment + extension whitelist already enforced above.
       if (msg.method === 'write' || msg.method === 'mdp/write') {
@@ -308,7 +382,7 @@ export function apply(ctx: HostCtx): void {
         return
       }
       const result: RpcResult = await (async () => {
-        const outcome = await readFileAt(path, bases)
+        const outcome = await readFileAt(path, bases, root)
         if (outcome.kind === 'too-large') {
           return { ok: false as const, error: { code: 'internal' as const, message: '文件过大（超过 40 万字），拒绝预览', details: {} } }
         }

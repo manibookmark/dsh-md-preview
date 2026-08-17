@@ -60,8 +60,46 @@ function isStop(line: string): boolean {
   return /^\s*$/.test(line) || STOP_RE.test(line) || HR_RE.test(line)
 }
 
-/** Block-level renderer over a whole document. */
-export function renderBlocks(content: string): Node[] {
+/**
+ * Split a document into render-safe chunks (line-slice strings) so a very
+ * large file can be parsed and painted progressively instead of freezing the
+ * main thread on one giant `renderBlocks` call. Chunks break only at blank
+ * lines and never cut through a fenced code block (a ``` toggle is tracked),
+ * with a hard upper bound so a pathological single-block file still flushes.
+ * Each chunk carries `base`: the 1-based source line its first line maps to,
+ * so rendered output can be mapped back to the original markdown lines.
+ */
+export interface ContentChunk { text: string; base: number }
+export function chunkContent(content: string, maxLines = 1500): ContentChunk[] {
+  const lines = String(content ?? '').replace(/\r\n/g, '\n').split('\n')
+  const chunks: ContentChunk[] = []
+  let buf: string[] = []
+  let fenceOpen = false
+  let base = 1
+  const flush = (n: number): void => {
+    if (n > 0) { chunks.push({ text: buf.join('\n'), base }); base += n; buf = [] }
+  }
+  for (const line of lines) {
+    if (/^```/.test(line.trim())) fenceOpen = !fenceOpen
+    buf.push(line)
+    const n = buf.length
+    if (n >= maxLines * 4) { flush(n); continue }
+    if (n >= maxLines && !fenceOpen && line.trim() === '') flush(n)
+  }
+  flush(buf.length)
+  return chunks
+}
+
+/** Build `data-l0`/`data-l1` (1-based source line range) props for a block. */
+function lineProps(baseLine: number, start: number, endExclusive: number): Record<string, string> {
+  return { 'data-l0': String(baseLine + start), 'data-l1': String(baseLine + endExclusive - 1) }
+}
+
+/** Block-level renderer over a whole document.
+ *  @param baseLine - 1-based source line of `content`'s first line, so each
+ *    emitted block is annotated with its source line range (data-l0/l1) for
+ *    selection → source mapping. */
+export function renderBlocks(content: string, baseLine = 1): Node[] {
   const lines = String(content ?? '').replace(/\r\n/g, '\n').split('\n')
   const els: Node[] = []
   let i = 0
@@ -72,49 +110,53 @@ export function renderBlocks(content: string): Node[] {
     const fence = line.match(/^```(\w*)\s*$/)
     if (fence) {
       const buf: string[] = []
+      const start = i
       i += 1
       while (i < lines.length && !/^```\s*$/.test(lines[i])) { buf.push(lines[i]); i += 1 }
       i += 1
-      els.push(React.createElement('pre', { key: els.length, className: 'mdp-code' },
+      els.push(React.createElement('pre', { key: els.length, className: 'mdp-code', ...lineProps(baseLine, start, i) },
         React.createElement('code', null, buf.join('\n'))))
       continue
     }
 
     const h = line.match(/^(#{1,6})\s+(.*)$/)
-    if (h) { els.push(React.createElement(`h${h[1].length}`, { key: els.length }, renderInline(h[2]))); i += 1; continue }
+    if (h) { els.push(React.createElement(`h${h[1].length}`, { key: els.length, ...lineProps(baseLine, i, i + 1) }, renderInline(h[2]))); i += 1; continue }
 
-    if (HR_RE.test(line)) { els.push(React.createElement('hr', { key: els.length })); i += 1; continue }
+    if (HR_RE.test(line)) { els.push(React.createElement('hr', { key: els.length, ...lineProps(baseLine, i, i + 1) })); i += 1; continue }
 
     if (/^>\s?/.test(line)) {
       const buf: string[] = []
+      const start = i
       while (i < lines.length && /^>\s?/.test(lines[i])) { buf.push(lines[i].replace(/^>\s?/, '')); i += 1 }
-      els.push(React.createElement('blockquote', { key: els.length }, React.createElement('p', null, renderInline(buf.join(' ')))))
+      els.push(React.createElement('blockquote', { key: els.length, ...lineProps(baseLine, start, i) }, React.createElement('p', null, renderInline(buf.join(' ')))))
       continue
     }
 
     const ul = line.match(/^\s*[-*+]\s+(.*)$/)
     if (ul) {
       const items: Node[] = []
+      const start = i
       while (i < lines.length) {
         const m = lines[i].match(/^\s*[-*+]\s+(.*)$/)
         if (!m) break
         items.push(React.createElement('li', { key: items.length }, renderInline(m[1])))
         i += 1
       }
-      els.push(React.createElement('ul', { key: els.length }, items))
+      els.push(React.createElement('ul', { key: els.length, ...lineProps(baseLine, start, i) }, items))
       continue
     }
 
     const ol = line.match(/^\s*\d+[.)]\s+(.*)$/)
     if (ol) {
       const items: Node[] = []
+      const start = i
       while (i < lines.length) {
         const m = lines[i].match(/^\s*\d+[.)]\s+(.*)$/)
         if (!m) break
         items.push(React.createElement('li', { key: items.length }, renderInline(m[1])))
         i += 1
       }
-      els.push(React.createElement('ol', { key: els.length }, items))
+      els.push(React.createElement('ol', { key: els.length, ...lineProps(baseLine, start, i) }, items))
       continue
     }
 
@@ -122,6 +164,7 @@ export function renderBlocks(content: string): Node[] {
       && lines[i + 1].includes('-')
       && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1])) {
       const headCells = line.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map((s) => s.trim())
+      const start = i
       i += 2
       const rows: Node[] = []
       while (i < lines.length && lines[i].includes('|') && !/^\s*$/.test(lines[i])) {
@@ -130,7 +173,7 @@ export function renderBlocks(content: string): Node[] {
           cells.map((c, ci) => React.createElement('td', { key: ci }, renderInline(c)))))
         i += 1
       }
-      els.push(React.createElement('table', { key: els.length },
+      els.push(React.createElement('table', { key: els.length, ...lineProps(baseLine, start, i) },
         React.createElement('thead', null, React.createElement('tr', null,
           headCells.map((c, ci) => React.createElement('th', { key: ci }, renderInline(c))))),
         React.createElement('tbody', null, rows)))
@@ -138,9 +181,10 @@ export function renderBlocks(content: string): Node[] {
     }
 
     const buf = [line]
+    const start = i
     i += 1
     while (i < lines.length && !isStop(lines[i])) { buf.push(lines[i]); i += 1 }
-    els.push(React.createElement('p', { key: els.length }, renderInline(buf.join(' '))))
+    els.push(React.createElement('p', { key: els.length, ...lineProps(baseLine, start, i) }, renderInline(buf.join(' '))))
   }
   return els
 }

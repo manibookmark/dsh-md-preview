@@ -28,7 +28,8 @@
       "inject": [
         "@deepseek-ai/dsh-client-connection",
         "@deepseek-ai/dsh-client-runtime",
-        "@deepseek-ai/dsh-client-ui-slots"
+        "@deepseek-ai/dsh-client-ui-slots",
+        "conversation"
       ],
       "platform": "web"
     }
@@ -42,6 +43,14 @@
     "prepare": "pnpm build"
   },
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/manibookmark/dsh-md-preview.git"
+  },
+  "bugs": {
+    "url": "https://github.com/manibookmark/dsh-md-preview/issues"
+  },
+  "homepage": "https://github.com/manibookmark/dsh-md-preview#readme",
   "dependencies": {
     "react": "^18.2.0"
   },
